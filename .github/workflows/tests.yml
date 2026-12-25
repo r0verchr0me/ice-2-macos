@@ -7,7 +7,12 @@ on:
     branches: [main]
   push:
     branches: [main]
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      wake_patch:
+        type: boolean
+        description: Test the reviewed wake patch from PR 295
+        default: false
 
 permissions:
   contents: read
@@ -18,6 +23,9 @@ jobs:
     runs-on: ${{ fromJSON(vars.FARID_M4 == 'enabled' && github.actor == 'r0verchr0me' && github.triggering_actor == 'r0verchr0me' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && '["self-hosted","macOS","ARM64","farid-m4"]' || '"macos-26"') }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.wake_patch && 'e81733a0ce67a091638e55e805b125764c0b2201' || github.sha }}
+          persist-credentials: false
 
       - name: Xcode version
         run: xcodebuild -version
