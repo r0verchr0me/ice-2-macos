@@ -15,7 +15,7 @@ permissions:
 jobs:
   test:
     # macOS 26 image: same runner the release build targets (macOS 26 SDK, Swift 6.2).
-    runs-on: macos-26
+    runs-on: ${{ fromJSON(vars.FARID_M4 == 'enabled' && github.actor == 'r0verchr0me' && github.triggering_actor == 'r0verchr0me' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && '["self-hosted","macOS","ARM64","farid-m4"]' || '"macos-26"') }}
     steps:
       - uses: actions/checkout@v7
 
