@@ -1709,9 +1709,20 @@ struct MenuBarControllerStopAndBackoffTests {
         let reads = agent.count("read")
         await controller.refresh()
         now += .seconds(29)
-        // (the recheck's complete read has come and gone)
+        // The fake records a read before refresh() has applied its result.
+        // Keep the clock frozen until our own refresh starts and finishes.
         await waitUntil { agent.count("read") >= reads + 2 }
-        await controller.refresh()
+        let deadline = ContinuousClock.now + .seconds(3)
+        var completedRefresh = false
+        repeat {
+            let previous = agent.count("read")
+            await controller.refresh()
+            completedRefresh = agent.count("read") > previous
+            if !completedRefresh {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        } while !completedRefresh && ContinuousClock.now < deadline
+        #expect(completedRefresh, "a full refresh completed during backoff")
         #expect(agent.isShowingEverything, "still backing off")
 
         let beforeRecovery = agent.count("read")
