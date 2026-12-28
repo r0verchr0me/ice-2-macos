@@ -1,5 +1,8 @@
 name: Sync Ice upstream
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sync-ice.yml']
   schedule:
     - cron: '17 5 * * *'
   workflow_dispatch:
@@ -12,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Merge upstream into the fork and the wake fix
+      - name: Merge upstream into main only
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -24,10 +27,9 @@ jobs:
           git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
           git remote add upstream https://github.com/teddychan/ice-2-macos.git
           gh auth setup-git
-          git fetch --no-tags origin main fix/wake-backoff
+          # PR branches target a specific Ice implementation and are maintained separately.
+          git fetch --no-tags origin main
           git fetch --no-tags upstream main
-          for branch in main fix/wake-backoff; do
-            git switch -c "$branch" "origin/$branch"
-            git merge --no-edit upstream/main
-          done
-          git push --atomic origin main fix/wake-backoff
+          git switch -c main origin/main
+          git merge --no-edit upstream/main
+          git push origin HEAD:refs/heads/main
