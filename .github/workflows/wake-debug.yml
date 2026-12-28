@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: wake-debug
+  group: wake-cross
   cancel-in-progress: false
 jobs:
   verify:
