@@ -1,0 +1,45 @@
+name: Ice 2 Debug ARM64
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/wake-debug.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: wake-debug
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'r0verchr0me/ice-2-macos' && github.ref == 'refs/heads/main'
+    runs-on: ${{ fromJSON(vars.FARID_M4 == 'enabled' && github.actor == 'r0verchr0me' && github.triggering_actor == 'r0verchr0me' && '["self-hosted","macOS","ARM64","farid-m4"]' || '"macos-26"') }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: e81733a0ce67a091638e55e805b125764c0b2201
+          persist-credentials: false
+      - name: Test PR 295 and build standalone Debug
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          opts=(-project Ice.xcodeproj -scheme Ice -configuration Debug -destination 'platform=macOS,arch=arm64' -jobs 4)
+          xcodebuild test "${opts[@]}" -derivedDataPath "$RUNNER_TEMP/tests"
+          xcodebuild build "${opts[@]}" -derivedDataPath "$RUNNER_TEMP/app"
+          app="$RUNNER_TEMP/app/Build/Products/Debug/Ice 2 Debug.app"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = com.dragonapp.ice.debug
+          lipo -verify_arch arm64 "$app/Contents/MacOS/Ice 2 Debug"
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/Ice-2-Debug-arm64.zip"
+          cd "$RUNNER_TEMP"
+          shasum -a 256 Ice-2-Debug-arm64.zip >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ice-2-Debug-arm64-e81733a
+          path: ${{ runner.temp }}/Ice-2-Debug-arm64.zip
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
