@@ -15,13 +15,37 @@ struct GeneralPane: SettingsPane {
     let systemImage = "gearshape"
     let model: SettingsModel
     let menuBar: MenuBarController
+    /// Opens the Profiles pane.
+    var onShowProfiles: () -> Void = {}
+    /// Allow…: opens the sheet about the folders.
+    var onAllow: () -> Void = {}
 
-    var paneBody: some View { GeneralPaneView(model: model, menuBar: menuBar) }
+    var paneBody: some View {
+        GeneralPaneView(model: model, menuBar: menuBar, onShowProfiles: onShowProfiles, onAllow: onAllow)
+    }
+}
+
+/// What General says above the item rows while a profile other than Normal is on.
+struct ProfileNotice: Equatable {
+    let title: String
+    let detail: String
+
+    /// Nil while Normal is on.
+    @MainActor
+    init?(for book: ProfileBook) {
+        guard book.active != Profile.normalID, let profile = book.profile(book.active) else {
+            return nil
+        }
+        title = String(format: L("app.profiles.notice.title"), profile.name)
+        detail = String(format: L("app.profiles.notice.detail"), profile.name)
+    }
 }
 
 private struct GeneralPaneView: View {
     @Bindable var model: SettingsModel
     let menuBar: MenuBarController
+    let onShowProfiles: () -> Void
+    let onAllow: () -> Void
     @State private var isAddingApp = false
 
     var body: some View {
@@ -57,9 +81,9 @@ private struct GeneralPaneView: View {
                 if let message = menuBar.errorMessage {
                     Label(message, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.secondary)
-                } else if menuBar.isPausedForCamera {
-                    Label(L("app.menuBar.pausedForCamera"), systemImage: "video")
-                        .foregroundStyle(.secondary)
+                }
+                ForEach(hidingNotices, id: \.self) { notice in
+                    HidingNoticeRow(notice: notice) { act(on: notice) }
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
@@ -77,26 +101,14 @@ private struct GeneralPaneView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                if model.offersPauseForAppsMacOSHides {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Toggle(L("app.general.items.pauseForAppsMacOSHides"), isOn: $model.pausesHidingForAppsMacOSHides)
-                        Text(L("app.general.items.pauseForAppsMacOSHidesHint"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                if !model.pausedFor.isEmpty {
-                    Label(L("app.general.items.pausedForAppsMacOSHides"), systemImage: "pause.circle")
-                        .foregroundStyle(.secondary)
+                if let notice = ProfileNotice(for: model.book) {
+                    ProfileNoticeRow(notice: notice, onShowProfiles: onShowProfiles)
                 }
                 if model.listedItems.isEmpty {
                     Text(L("app.general.items.empty"))
                         .foregroundStyle(.secondary)
                 }
-                ForEach(model.listedItems) { item in
-                    ItemRow(item: item, model: model, menuBar: menuBar)
-                }
-                .onMove { model.moveListed(fromOffsets: $0, toOffset: $1) }
+                MenuBarStripsView(content: strips, actions: actions)
                 Button {
                     isAddingApp = true
                 } label: {
@@ -104,12 +116,7 @@ private struct GeneralPaneView: View {
                 }
                 .buttonStyle(.borderless)
             } footer: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(L("app.general.items.note"))
-                    if model.controlCenterIconsHiddenByMacOS {
-                        Text(L("app.general.items.controlCenterHiddenByMacOS"))
-                    }
-                }
+                Text(L("app.general.items.note"))
             }
         }
         // On the form, not the Add App button: the form builds rows only as they scroll in.
@@ -123,89 +130,57 @@ private struct GeneralPaneView: View {
         #endif
     }
 
-    #if DEBUG
-    private func takeDebugAddAppRequest() {
-        let requests = DebugAddAppRequests.shared
-        if requests.opensAddApp {
-            requests.opensAddApp = false
-            isAddingApp = true
-        }
-    }
-    #endif
-}
-
-private struct ItemRow: View {
-    let item: MenuBarItem
-    let model: SettingsModel
-    let menuBar: MenuBarController
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "line.3.horizontal")
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
-            ItemIcon(item: item, size: 20)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(ItemAppearance.name(for: item))
-                if model.isHiddenByMacOS(item) {
-                    Text(L("app.general.items.hiddenByMacOS"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                if let status = model.addedAppStatus(item) {
-                    Text(L(Self.statusKey(status)))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            Spacer()
-            if model.isAdded(item) {
-                if model.addedAppStatus(item) == .notFound {
-                    Button(L("app.general.items.locate")) { locate() }
-                }
-                Button(L("app.general.items.remove")) { model.removeAddedApp(item) }
-            }
-            // Learning can be wrong; forgetting one app resumes hiding without turning the
-            // whole pause off.
-            if model.isAppMacOSHides(item) || model.isPausingHiding(item) {
-                Button(L("app.general.items.forget")) {
-                    // An added app's row forgets the helper Ice learned, not just the app.
-                    model.forgetTargets(for: item).forEach(menuBar.forget)
-                }
-                .help(L("app.general.items.forgetHelp"))
-            }
-            Picker(ItemAppearance.name(for: item), selection: Binding(
-                get: { model.visibility(of: item) },
-                set: { model.setVisibility($0, for: item) }
-            )) {
-                Text(L("app.general.items.show")).tag(ItemVisibility.show)
-                Text(L("app.general.items.hide")).tag(ItemVisibility.hide)
-                Text(L("app.general.items.invisible")).tag(ItemVisibility.invisible)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-        }
-        .contextMenu {
-            if model.isAdded(item) {
-                Button(L("app.general.items.remove")) { model.removeAddedApp(item) }
-            }
-        }
-        // The Delete key removes a selected added row.
-        .focusable(model.isAdded(item))
-        .onDeleteCommand { model.removeAddedApp(item) }
+    private var hidingNotices: [HidingNotice] {
+        let switches = menuBar.switches
+        return HidingNotice.all(
+            access: switches.access,
+            recordNeedsAnswer: switches.recordNeedsAnswer,
+            otherCopyRunning: switches.otherCopyRunning,
+            menuBarIsStuck: switches.menuBarIsStuck
+        )
     }
 
-    private static func statusKey(_ status: SettingsModel.AddedAppStatus) -> String {
-        switch status {
-        case .notFound: "app.general.items.notFound"
-        case .notRunning: "app.general.items.notRunning"
-        case .iconNotFound: "app.general.items.iconNotFound"
+    private func act(on notice: HidingNotice) {
+        switch notice {
+        case .notChosen, .accessLost: onAllow()
+        case .recordLost: menuBar.turnOnUnknown()
+        case .menuBarStuck: menuBar.refreshMenuBar()
+        case .otherCopy, .unknownContents: break
+        }
+    }
+
+    private var strips: StripsContent {
+        let order = menuBar.order
+        return model.generalStrips(
+            order: StripsOrder(order, hasIceIcon: model.showInMenuBar),
+            notice: StripsNotice(state: order.state, isFull: order.isMenuBarFull, differs: order.differs)
+        )
+    }
+
+    private var actions: StripsActions {
+        StripsActions(
+            change: { model.apply($0) },
+            press: { press($0, $1) },
+            allow: onAllow,
+            tryAgain: { menuBar.applyOrder() }
+        )
+    }
+
+    /// A button of an item in the strips.
+    private func press(_ button: String, _ id: String) {
+        guard let button = ItemButton(rawValue: button), let item = model.listedItems.first(where: { $0.id == id }) else {
+            return
+        }
+        switch button {
+        case .locate: locate(item)
+        case .remove: model.removeAddedApp(item)
+        case .hideAgain: menuBar.hideAgain(item)
+        case .turnOn: menuBar.turnOn(item)
         }
     }
 
     /// Locate…: points the row at the app where it is now.
-    private func locate() {
+    private func locate(_ item: MenuBarItem) {
         guard let url = AddAppPanel.pick(), let claim = model.beginLocate(item) else {
             return
         }
@@ -217,6 +192,38 @@ private struct ItemRow: View {
             }
             model.finishLocate(claim, with: app)
         }
+    }
+
+    #if DEBUG
+    private func takeDebugAddAppRequest() {
+        let requests = DebugAddAppRequests.shared
+        if requests.opensAddApp {
+            requests.opensAddApp = false
+            isAddingApp = true
+        }
+    }
+    #endif
+}
+
+private struct ProfileNoticeRow: View {
+    let notice: ProfileNotice
+    let onShowProfiles: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "square.stack.3d.up")
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(notice.title)
+                    .fontWeight(.semibold)
+                Text(notice.detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button(L("app.profiles.notice.show"), action: onShowProfiles)
+        }
+        .listRowBackground(Color.accentColor.opacity(0.12))
     }
 }
 

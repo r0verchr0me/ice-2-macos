@@ -9,7 +9,8 @@ import Testing
 @testable import Ice_2
 
 /// Backup & Restore lists what a backup holds. A backup is the whole ``IceSettings`` value, so
-/// every stored setting needs a line, and a setting added later can't slip past the list.
+/// every stored setting needs a line, and a setting added later can't slip past the list. The same
+/// goes for the ``ProfileBook`` beside it.
 struct BackupContentsTests {
     private let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
 
@@ -79,12 +80,31 @@ struct BackupContentsTests {
     @Test func everyStoredSettingHasALine() {
         let stored = Set(Mirror(reflecting: IceSettings()).children.compactMap(\.label))
         let listed = Set(IceSettings.backupContentKeys.map(\.property))
-        // `names` only remembers how to label apps that aren't running, and `appsMacOSHides` which
-        // apps macOS drops; neither is a choice the user makes, so neither has a line of its own.
-        #expect(stored.subtracting(["names", "appsMacOSHides"]) == listed)
+        // `names` only remembers how to label apps that aren't running, which is no choice the user
+        // makes. `appsMacOSHides` and `pausesHidingForAppsMacOSHides` have no use since 3.4.0 and
+        // are only kept for older versions.
+        // `exportedFor` only says which profile the choices were exported from.
+        #expect(stored.subtracting(["names", "appsMacOSHides", "pausesHidingForAppsMacOSHides", "exportedFor"]) == listed)
+    }
+
+    @Test func everyStoredFieldOfTheBookHasALine() {
+        let stored = Set(Mirror(reflecting: ProfileBook(profiles: [])).children.compactMap(\.label))
+        let listed = Set(ProfileBook.backupContentKeys.map(\.property))
+        // `revision` only counts the saves. The two reordering fields get their line in the
+        // release that has the switch.
+        #expect(stored.subtracting(["revision", "allowsReordering", "hasSavedNormalOrder"]) == listed)
+    }
+
+    @MainActor
+    @Test func theListNamesTheProfilesOnceAfterTheSettings() {
+        withEnglish {
+            let lines = SettingsPanes.backupContents
+            #expect(lines.last == "Profiles")
+            #expect(lines.dropLast() == IceSettings.backupContentKeys.map { L($0.key) }[...])
+        }
     }
 
     @Test func linesFollowTheSettingsOrder() {
-        #expect(IceSettings.backupContentKeys.map(\.property) == ["launchAtLogin", "language", "showInMenuBar", "hideNewItems", "hidden", "invisible", "order", "addedApps", "pausesHidingForAppsMacOSHides"])
+        #expect(IceSettings.backupContentKeys.map(\.property) == ["launchAtLogin", "language", "showInMenuBar", "hideNewItems", "hidden", "invisible", "order", "addedApps"])
     }
 }

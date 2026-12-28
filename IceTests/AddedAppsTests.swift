@@ -250,36 +250,32 @@ struct AddedAppsTests {
 
     // MARK: Hiding
 
-    @Test func hidingAnAddedAppKeepsItsHelperOutOfTheAllowList() {
-        var settings = IceSettings()
-        settings.add(gemini, as: .hide)
-
-        let configuration = HidingPolicy.configuration(
-            hidden: settings.hidden,
-            runningBundles: ["com.google.GeminiMacOS", "com.google.GeminiAppLauncher", "com.getdropbox.dropbox"]
-        )
-
-        #expect(configuration?.bundles == ["com.dragonapp.ice", "com.dragonapp.ice.debug", "com.getdropbox.dropbox"])
-    }
-
-    @Test func anAddedAppThatIsNotRunningTakesNoAssertion() {
-        var settings = IceSettings()
-        settings.add(gemini, as: .hide)
-
-        #expect(HidingPolicy.configuration(hidden: settings.hidden, runningBundles: ["com.getdropbox.dropbox"]) == nil)
+    /// macOS may list the helper by itself, with a switch of its own.
+    @Test @MainActor func hidingAnAddedAppTurnsOffItsHelperToo() throws {
+        let (_, suite) = ScratchDefaults.make(label: "MenuBar")
+        defer { ScratchDefaults.destroy(suite) }
+        let model = SettingsModel(suiteName: suite, legacyDefaults: try #require(UserDefaults(suiteName: suite)))
+        model.currentRunningApps = { [] }
+        model.add(gemini, as: .hide)
+        let mac = FakeMac()
+        mac.noteSuite = suite
+        mac.allowSwitches(["com.google.GeminiMacOS", "com.google.GeminiAppLauncher", "com.getdropbox.dropbox"])
+        let controller = mac.controller(model: model, client: FakeMenuBarAgent().client())
+        controller.start()
+        defer { controller.quit() }
+        #expect(mac.isOn("com.google.GeminiMacOS") == false)
+        #expect(mac.isOn("com.google.GeminiAppLauncher") == false)
+        #expect(mac.isOn("com.getdropbox.dropbox") == true)
     }
 
     // MARK: Ice Bar
 
-    @Test func anInvisibleHelperStaysOutOfTheBarAcrossCameraPauseAndNewLaunch() throws {
+    @Test func anInvisibleHelperStaysOutOfTheBarAfterANewLaunch() {
         var settings = IceSettings()
         settings.add(gemini, as: .invisible)
         let helper = "com.google.GeminiAppLauncher"
         let running: Set<String> = [helper, "com.example.new"]
-        #expect(HidingPolicy.configuration(hidden: settings.hidden, runningBundles: running, cameraInUse: true) == nil)
-        let resumed = try #require(HidingPolicy.configuration(hidden: settings.hidden, runningBundles: running))
-        #expect(!resumed.bundles.contains(helper))
-        #expect(resumed.bundles.contains("com.example.new"))
+        #expect(settings.isHidden("bundle:\(helper)"))
         #expect(settings.iceBarItems(discovered: [], runningBundles: running).isEmpty)
         settings.setVisibility(.hide, for: "bundle:\(gemini.bundle)")
         #expect(settings.iceBarItems(discovered: [], runningBundles: running).map(\.bundleIdentifier) == [gemini.bundle])
@@ -316,36 +312,10 @@ struct AddedAppsTests {
         var settings = IceSettings()
         settings.add(ResolvedApp(bundle: gemini.bundle, name: "Gemini", path: gemini.path, helpers: ["com.a.One", "com.a.Two"]), as: .hide)
         let item = settings.listedItems(discovered: [])[0]
-        settings.recordAppsMacOSHides(learned: ["com.a.Two": "1"])
 
         #expect(settings.iconOwner(of: item, runningBundles: ["com.a.One"]) == "com.a.One")
-        settings.recordAppsMacOSHides(learned: [:], forgotten: ["com.a.Two"])
         #expect(settings.iconOwner(of: item, runningBundles: ["com.a.One", "com.a.Two"]) == nil)
         #expect(settings.revealTarget(for: item, runningBundles: ["com.a.One", "com.a.Two"]) == item)
-    }
-
-    @Test func anAppMacOSKeysByNameIsMarkedInTheIceBar() {
-        var settings = IceSettings()
-        settings.add(gemini, as: .hide)
-        settings.recordAppsMacOSHides(learned: ["com.google.GeminiAppLauncher": "1"])
-        let item = MenuBarItem(id: "bundle:com.google.GeminiMacOS", name: "")!
-
-        #expect(settings.isKeyedByName(item, runningBundles: ["com.google.GeminiMacOS", "com.google.GeminiAppLauncher"]))
-        #expect(!settings.isKeyedByName(dropbox, runningBundles: ["com.getdropbox.dropbox"]))
-        #expect(!settings.isKeyedByName(MenuBarItem(id: "system:6", name: "")!, runningBundles: []))
-    }
-
-    /// Finding 6: the caption follows the bundle that draws the icon, not any sibling Ice
-    /// learned. Here the app itself draws it, and a helper that isn't running was learned.
-    @Test func aLearnedSiblingDoesNotCaptionTheAppThatDrawsTheIcon() {
-        var settings = IceSettings()
-        settings.add(gemini, as: .hide)
-        settings.recordAppsMacOSHides(learned: ["com.google.GeminiAppLauncher": "1"])
-        settings.addedApps[gemini.bundle]?.iconBundle = "com.google.GeminiMacOS"
-        let item = MenuBarItem(id: "bundle:com.google.GeminiMacOS", name: "")!
-
-        #expect(!settings.isKeyedByName(item, runningBundles: ["com.google.GeminiMacOS"]))
-        #expect(!settings.isKeyedByName(item, runningBundles: ["com.google.GeminiMacOS", "com.google.GeminiAppLauncher"]))
     }
 
     // MARK: Eligibility
@@ -651,13 +621,6 @@ struct AddedAppStatusTests {
         SettingsModel(suiteName: suite, legacyDefaults: try #require(UserDefaults(suiteName: suite)))
     }
 
-    private func waitUntil(_ condition: () -> Bool) async {
-        let deadline = ContinuousClock.now + .seconds(3)
-        while !condition(), ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-    }
-
     /// Finding 3: the row reads no disk; the check off the main actor says the app is gone.
     @Test func anAppThatIsNowhereIsNotFoundOnceTheDiskCheckRan() async throws {
         let (_, suite) = ScratchDefaults.make(label: "AddedApps")
@@ -700,26 +663,6 @@ struct AddedAppStatusTests {
 
         await waitUntil { model.missingAddedApps.contains(bundle) }
         #expect(model.addedAppStatus(item) == .notFound)
-    }
-
-    /// Finding 5: a learned helper of an added app is shown, paused for and forgotten from the
-    /// app's row, since the helper has no row of its own.
-    @Test func aLearnedHelperIsForgottenFromItsAppsRow() throws {
-        let (_, suite) = ScratchDefaults.make(label: "AddedApps")
-        defer { ScratchDefaults.destroy(suite) }
-        let model = try model(suite)
-        let helper = "com.example.learnedHelper"
-        model.add(ResolvedApp(bundle: "com.example.parent", name: "Parent", path: "/nowhere/Parent.app", helpers: [helper]), as: .show)
-        model.recordAppsMacOSHides(learned: [helper: "1"], forgotten: [])
-        model.setPausedFor([helper])
-        let rows = model.listedItems
-        let item = try #require(rows.first)
-
-        #expect(rows.map(\.id) == ["bundle:com.example.parent"], "the helper has no row of its own")
-        #expect(model.isAppMacOSHides(item))
-        #expect(model.isPausingHiding(item))
-        #expect(model.isHiddenByMacOS(item))
-        #expect(model.forgetTargets(for: item).map(\.id) == ["bundle:\(helper)"])
     }
 
     @Test func deleteOnlyRemovesTheSelectedAddedRow() throws {
@@ -899,7 +842,7 @@ struct AddAppRequestTests {
         let log = Lines()
         let sheet = Task { @MainActor in
             // Stands in for the sheet: takes the pick and starts its Add, which stalls.
-            guard await DebugLaunchRoute.wait(timeout: .seconds(5), until: { requests.pick != nil }), let pick = requests.pick else {
+            guard await DebugLaunchRoute.wait(timeout: testTimeLimit, until: { requests.pick != nil }), let pick = requests.pick else {
                 return
             }
             requests.pick = nil
@@ -915,7 +858,7 @@ struct AddAppRequestTests {
             switch route {
             case let .addApp(path, visibility):
                 let pick = DebugAddAppRequests.Pick(url: URL(fileURLWithPath: path), visibility: visibility)
-                let taken = await requests.submit(pick, timeout: .seconds(5))
+                let taken = await requests.submit(pick, timeout: testTimeLimit)
                 log.all.append("taken \(taken)")
             default:
                 log.all.append("next route")
@@ -924,12 +867,12 @@ struct AddAppRequestTests {
 
         queue.enqueue(.addApp(path: "/Volumes/Stalled/App.app", visibility: .hide))
         queue.enqueue(.openIceBar)
-        let started = await DebugLaunchRoute.wait(timeout: .seconds(5)) { log.started }
+        let started = await DebugLaunchRoute.wait(timeout: testTimeLimit) { log.started }
         #expect(started)
         await settle()
         #expect(log.all.isEmpty, "the route waits while the pick is resolving")
         request.cancel()   // the sheet closes
-        let advanced = await DebugLaunchRoute.wait(timeout: .seconds(5)) { !queue.isRunning }
+        let advanced = await DebugLaunchRoute.wait(timeout: testTimeLimit) { !queue.isRunning }
         #expect(advanced)
         gate.open()
         await settle()
@@ -1051,13 +994,6 @@ struct AddedRowGenerationTests {
         model.update(discovered: [])
         let target = model.settings.revealTarget(for: item, runningBundles: ["com.google.GeminiMacOS", "com.google.GeminiAppLauncher"])
         #expect(target.id == launcher.id)
-    }
-
-    private func waitUntil(_ condition: () -> Bool) async {
-        let deadline = ContinuousClock.now + .seconds(3)
-        while !condition(), ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
     }
 
     /// Round 3: a helper that launched inside the app, outside the scanned helper folders, after

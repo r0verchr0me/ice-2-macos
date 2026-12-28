@@ -27,7 +27,7 @@
 # What the script stamps afterwards (all of them need the built bundle to exist):
 #   CFBundleVersion             the git commit count, never a hardcoded number
 #   DragonCommitDate            the commit's own timestamp
-#   DragonBuildChannel          "Debug", which DragonKit renders as "vX.Y.Z Debug (<build>)"
+#   DragonBuildChannel          "Debug" (the Debug configuration sets it already), which DragonKit renders as "vX.Y.Z Debug (<build>)"
 #   SUEnableAutomaticChecks     false, so a debug build never schedules a production check
 # and what it deletes:
 #   SUFeedURL                   so the production appcast is unreachable from this bundle
@@ -286,5 +286,5 @@ echo "  build channel, not part of the version."
 echo "- Grant Accessibility and Screen Recording to \"$DEBUG_NAME\" in its Permissions"
 echo "  window for full functionality; its grants are separate from the release Ice 2."
 echo "- Signed with \"$SIGN_IDENTITY\", so grants survive rebuilds."
-echo "- Updating is disabled in this build: no scheduled checks, no Check for Updates…"
-echo "  item in the menu, and no production feed in the bundle."
+echo "- Updating is disabled in this build: no scheduled checks, no production feed in the"
+echo "  bundle, and Check for Updates… only opens the Updates page."
